@@ -1,5 +1,6 @@
 import os
 import re
+import time
 import requests
 from bs4 import BeautifulSoup
 
@@ -14,7 +15,21 @@ headers = {
     "Referer": "https://www.inven.co.kr/",
 }
 
-res = requests.get(URL, headers=headers, timeout=15)
+res = None
+for attempt in range(1, 4):
+    try:
+        res = requests.get(URL, headers=headers, timeout=25)
+        res.raise_for_status()
+        break
+    except requests.RequestException as e:
+        print(f"Attempt {attempt}/3 failed: {e}")
+        if attempt < 3:
+            time.sleep(5)
+
+if res is None:
+    print("Inven server temporarily unreachable. Skipping this cycle.")
+    exit(0)
+
 res.encoding = res.apparent_encoding
 soup = BeautifulSoup(res.text, "html.parser")
 
@@ -24,7 +39,6 @@ for tr in soup.select("table tr"):
     if len(tds) < 2:
         continue
 
-    # 첫 번째 칸(번호)이 '공지'가 아닌 순수 숫자인 일반 게시글만 추출
     num_text = tds[0].get_text(strip=True)
     if not num_text.isdigit():
         continue
@@ -34,7 +48,6 @@ for tr in soup.select("table tr"):
     if not a_tag:
         continue
 
-    # 댓글 수([2] 등) 제외한 순수 제목 정리
     title = " ".join(a_tag.get_text().split())
     title = re.sub(r"\s*\[\d+\]$", "", title).strip()
     link = f"https://www.inven.co.kr/board/party/6050/{post_id}"
@@ -45,7 +58,6 @@ print("Found normal posts:", posts[:5])
 if not posts:
     exit(0)
 
-# 가장 큰 글번호(최신 글) 선택
 latest_id, latest_link, latest_title = max(posts, key=lambda x: x[0])
 print(f"Latest post: [{latest_id}] {latest_title} -> {latest_link}")
 
@@ -53,12 +65,10 @@ last_id = 0
 if os.path.exists(STATE_FILE):
     with open(STATE_FILE, "r", encoding="utf-8") as f:
         saved = f.read().strip()
-        # 기존에 URL이 저장되어 있더라도 숫자만 추출해 호환
         m = re.search(r"(\d+)$", saved)
         if m:
             last_id = int(m.group(1))
 
-# 이전보다 큰 글번호가 올라왔을 때만 알림 발송 (글 삭제 시 중복 알림 방지)
 if latest_id > last_id:
     with open(STATE_FILE, "w", encoding="utf-8") as f:
         f.write(str(latest_id))
